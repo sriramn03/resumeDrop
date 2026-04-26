@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 
 const MODEL = process.env.OPENROUTER_MODEL || "qwen/qwen-2.5-72b-instruct";
 const VISION_MODEL = process.env.OPENROUTER_VISION_MODEL || "qwen/qwen2.5-vl-72b-instruct";
+const MAX_RETRIES = 2;
 
 const SYSTEM = `You are an ATS resume tailor. You receive a baseline LaTeX resume and a job description. You return the same LaTeX document with 3 bullets rewritten and the Technical Skills section heavily expanded to match the JD.
 
@@ -95,55 +96,76 @@ export async function POST(req: Request) {
     : userText;
   const modelToUse = hasImages ? VISION_MODEL : MODEL;
 
-  try {
-    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: modelToUse,
-        max_tokens: 8000,
-        messages: [
-          { role: "system", content: SYSTEM },
-          { role: "user", content: userContent },
-        ],
-      }),
-    });
+  const requestBody = JSON.stringify({
+    model: modelToUse,
+    max_tokens: 8000,
+    messages: [
+      { role: "system", content: SYSTEM },
+      { role: "user", content: userContent },
+    ],
+  });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      return new Response(`OpenRouter error ${res.status}: ${errText}`, { status: 502 });
+  let lastError = "";
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    try {
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: requestBody,
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        lastError = `OpenRouter error ${res.status}: ${errText}`;
+        continue;
+      }
+
+      const rawBody = await res.text();
+      if (!rawBody) {
+        lastError = "OpenRouter returned an empty response";
+        continue;
+      }
+
+      let json: { choices?: { message?: { content?: string } }[] };
+      try {
+        json = JSON.parse(rawBody);
+      } catch {
+        lastError = `OpenRouter returned invalid JSON: ${rawBody.slice(0, 200)}`;
+        continue;
+      }
+
+      const text = (json.choices?.[0]?.message?.content || "").trim();
+      if (!text) {
+        lastError = "OpenRouter returned an empty completion";
+        continue;
+      }
+
+      const cleaned = stripFences(text);
+      const extracted = extractMetadata(cleaned);
+      const { subject, changes } = extracted;
+      const tex = fixBareDollars(extracted.tex);
+
+      if (!tex.includes("\\documentclass")) {
+        lastError = "Model did not return LaTeX. Raw output:\n\n" + text;
+        continue;
+      }
+
+      const pdf = await compileLatexToPdf(tex);
+      return Response.json({
+        tex,
+        subject,
+        changes,
+        pdfBase64: pdf.toString("base64"),
+      });
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
     }
-
-    const json = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    const text = (json.choices?.[0]?.message?.content || "").trim();
-    const cleaned = stripFences(text);
-    const extracted = extractMetadata(cleaned);
-    const { subject, changes } = extracted;
-    const tex = fixBareDollars(extracted.tex);
-
-    if (!tex.includes("\\documentclass")) {
-      return new Response(
-        "Model did not return LaTeX. Raw output:\n\n" + text,
-        { status: 502 }
-      );
-    }
-
-    const pdf = await compileLatexToPdf(tex);
-    return Response.json({
-      tex,
-      subject,
-      changes,
-      pdfBase64: pdf.toString("base64"),
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return new Response(`Tailor failed: ${message}`, { status: 500 });
   }
+
+  return new Response(`Tailor failed after ${MAX_RETRIES} attempts: ${lastError}`, { status: 502 });
 }
 
 function stripFences(s: string): string {
