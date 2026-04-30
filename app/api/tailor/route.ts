@@ -6,8 +6,8 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
-const MODEL = process.env.OPENROUTER_MODEL || "qwen/qwen-2.5-72b-instruct";
-const VISION_MODEL = process.env.OPENROUTER_VISION_MODEL || "qwen/qwen2.5-vl-72b-instruct";
+const MODEL = process.env.OPENROUTER_MODEL || "qwen/qwen3.6-flash";
+const VISION_MODEL = process.env.OPENROUTER_VISION_MODEL || "qwen/qwen3.6-flash";
 const MAX_RETRIES = 2;
 
 const SYSTEM = `You are an ATS resume tailor. You receive a baseline LaTeX resume and a job description. You return the same LaTeX document with 3 bullets rewritten and the Technical Skills section heavily expanded to match the JD.
@@ -99,6 +99,7 @@ export async function POST(req: Request) {
   const requestBody = JSON.stringify({
     model: modelToUse,
     max_tokens: 8000,
+    route: "fallback",
     messages: [
       { role: "system", content: SYSTEM },
       { role: "user", content: userContent },
