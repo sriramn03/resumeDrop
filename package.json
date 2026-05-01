@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "check:swc": "node scripts/check-swc.mjs",
+    "predev": "node scripts/check-swc.mjs",
+    "prebuild": "node scripts/check-swc.mjs",
     "dev": "next dev --turbopack",
     "build": "next build",
     "start": "next start",

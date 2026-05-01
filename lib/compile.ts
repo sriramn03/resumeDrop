@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 
-const UNSAFE_PACKAGES = ["fontawesome5"];
+const UNSAFE_PACKAGES = [
+  "fontawesome5",
+  "fontawesome",
+  "moderncv",
+  "academicons",
+  "fancyhdr",
+];
 
 function sanitizeTex(tex: string): string {
   let out = tex;
@@ -45,23 +51,29 @@ function applyKnobs(tex: string, k: FitKnobs): string {
   let out = tex;
 
   if (k.pt === 11) {
-    out = out.replace(/\\documentclass\[([^\]]*)\]\{article\}/, `\\documentclass[letterpaper,11pt]{article}`);
+    out = out.replace(
+      /\\documentclass\s*\[([^\]]*)\]\s*\{article\}/,
+      `\\documentclass[letterpaper,11pt]{article}`
+    );
   } else {
-    out = out.replace(/\\documentclass\[([^\]]*)\]\{article\}/, `\\documentclass[letterpaper,10pt]{article}`);
+    out = out.replace(
+      /\\documentclass\s*\[([^\]]*)\]\s*\{article\}/,
+      `\\documentclass[letterpaper,10pt]{article}`
+    );
   }
 
   out = out.replace(
-    /\\geometry\{[^}]*\}/,
+    /\\geometry\s*\{[^}]*\}/,
     `\\geometry{left=${k.margin}in, right=${k.margin}in, top=${k.margin - 0.2}in, bottom=${k.margin - 0.2}in}`
   );
 
   out = out.replace(
-    /\\titlespacing\*\{\\section\}\{0pt\}\{[^}]*\}\{[^}]*\}/,
+    /\\titlespacing\*?\s*\{\\section\}\s*\{[^}]*\}\s*\{[^}]*\}\s*\{[^}]*\}/,
     `\\titlespacing*{\\section}{0pt}{${k.sectionTop}pt}{${k.sectionBottom}pt}`
   );
 
   out = out.replace(
-    /itemsep=\d+(?:\.\d+)?pt,\s*parsep=\d+(?:\.\d+)?pt,\s*topsep=\d+(?:\.\d+)?pt/g,
+    /itemsep\s*=\s*\d+(?:\.\d+)?pt\s*,\s*parsep\s*=\s*\d+(?:\.\d+)?pt\s*,\s*topsep\s*=\s*\d+(?:\.\d+)?pt/g,
     `itemsep=${k.itemsep}pt, parsep=${k.parsep}pt, topsep=${k.topsep}pt`
   );
 
@@ -79,18 +91,6 @@ function applyKnobs(tex: string, k: FitKnobs): string {
     out = out.replace(/\\begin\{document\}/, `${scaleMatch}\n\\begin{document}`);
   }
 
-  out = distributeFillToFillPage(out);
-
-  return out;
-}
-
-function distributeFillToFillPage(tex: string): string {
-  let count = 0;
-  let out = tex.replace(/\\section\{/g, (match) => {
-    count++;
-    return count === 1 ? match : `\\vspace*{\\fill}\n${match}`;
-  });
-  out = out.replace(/\\end\{document\}/, `\\vspace*{\\fill}\n\\end{document}`);
   return out;
 }
 
@@ -161,14 +161,18 @@ async function pageCount(pdf: Buffer): Promise<number> {
   return doc.getPageCount();
 }
 
-export async function compileLatexToPdf(tex: string): Promise<Buffer> {
+export async function compileLatexToPdf(
+  tex: string,
+  onLevel?: (level: number, total: number) => void
+): Promise<Buffer> {
   const knobsList = levels();
   let lastErr: unknown = null;
   let lastPdf: Buffer | null = null;
 
-  for (const knobs of knobsList) {
+  for (let i = 0; i < knobsList.length; i++) {
+    onLevel?.(i + 1, knobsList.length);
     try {
-      const adjusted = applyKnobs(tex, knobs);
+      const adjusted = applyKnobs(tex, knobsList[i]);
       const pdf = await runTectonic(adjusted);
       const pages = await pageCount(pdf);
       if (pages === 1) return pdf;
